@@ -1,0 +1,79 @@
+name: Fishing test build
+
+on:
+  push:
+    branches:
+      - feature/fishing-prediction
+    paths:
+      - ".github/workflows/fishing-test-build.yml"
+      - "web/scripts/core/EventRouter.js"
+      - "web/scripts/handlers/FishingHandler.js"
+      - "web/scripts/utils/**"
+      - "cmd/**"
+      - "internal/**"
+      - "web/**"
+      - "go.mod"
+      - "go.sum"
+      - "package.json"
+      - "package-lock.json"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: fishing-test-build
+  cancel-in-progress: false
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: feature/fishing-prediction
+      - uses: ./.github/actions/setup
+      - name: Prepare embedded assets
+        shell: bash
+        run: |
+          npm run build
+          npx tsx tools/compress-game-data.ts web/ao-bin-dumps --delete-originals
+      - name: Install goversioninfo
+        run: go install github.com/josephspurrier/goversioninfo/cmd/goversioninfo@latest
+      - name: Generate Windows version resources
+        shell: pwsh
+        run: |
+          $json = @{
+            FixedFileInfo = @{
+              FileVersion = @{ Major = 0; Minor = 0; Patch = 0; Build = 1 }
+              ProductVersion = @{ Major = 0; Minor = 0; Patch = 0; Build = 1 }
+            }
+            StringFileInfo = @{
+              FileDescription = "OpenRadar - Fishing packet logger test"
+              FileVersion = "fishing-test"
+              ProductName = "OpenRadar"
+              ProductVersion = "fishing-test"
+              LegalCopyright = "MIT License"
+            }
+            IconPath = "../../web/images/favicon.ico"
+          } | ConvertTo-Json -Depth 10
+          $json | Out-File -FilePath cmd/radar/versioninfo.json -Encoding UTF8
+      - name: Generate Windows resources
+        run: goversioninfo -64
+        working-directory: cmd/radar
+      - name: Build Windows executable
+        shell: bash
+        env:
+          CGO_ENABLED: "1"
+        run: |
+          mkdir -p dist
+          go build -ldflags="-s -w -X main.Version=fishing-test -X main.BuildTime=$(date -u +%Y-%m-%dT%H:%M:%SZ)" -o dist/OpenRadar-windows-amd64.exe ./cmd/radar
+      - name: Publish test download
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="fishing-test-20261223"
+          gh release delete "$TAG" --yes || true
+          git push origin ":refs/tags/$TAG" || true
+          gh release create "$TAG" dist/OpenRadar-windows-amd64.exe --prerelease --title "OpenRadar fishing packet logger test" --notes "Experimental Windows build from branch feature/fishing-prediction. Fishing telemetry only; species prediction is not implemented yet."
