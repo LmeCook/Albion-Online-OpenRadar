@@ -29,6 +29,35 @@ function isPlainMistId(mapId) {
     return typeof mapId === 'string' && mapId.startsWith('@MISTS@');
 }
 
+// Fishing telemetry: keep the protocol packets grouped under the FISHING log category.
+// This is instrumentation only; it does not infer fish species from undocumented payload fields.
+const FISHING_EVENT_CODES = new Set([
+    EventCodes.FishingStart,
+    EventCodes.FishingCast,
+    EventCodes.FishingCatch,
+    EventCodes.FishingFinished,
+    EventCodes.FishingCancel,
+    EventCodes.NewFloatObject,
+    EventCodes.NewFishingZoneObject,
+    EventCodes.FishingMiniGame,
+]);
+
+const FISHING_OPERATION_CODES = new Set([
+    OperationCodes.FishingStart,
+    OperationCodes.FishingCasting,
+    OperationCodes.FishingCast,
+    OperationCodes.FishingCatch,
+    OperationCodes.FishingPull,
+    OperationCodes.FishingGiveLine,
+    OperationCodes.FishingFinish,
+    OperationCodes.FishingCancel,
+]);
+
+function getOperationName(operationCode) {
+    return Object.keys(OperationCodes).find(name => OperationCodes[name] === operationCode)
+        || `Operation_${operationCode}`;
+}
+
 // Local player position (relative coords)
 let lpX = 0.0;
 let lpY = 0.0;
@@ -306,6 +335,15 @@ export function onEvent(Parameters) {
     const id = parseInt(Parameters[0]);
     const eventCode = Parameters[252];
 
+    if (FISHING_EVENT_CODES.has(eventCode)) {
+        window.logger?.info(CATEGORIES.FISHING, 'fishing_event_packet', {
+            id,
+            eventCode,
+            eventName: getEventName(eventCode),
+            parameters: Parameters
+        });
+    }
+
     // Raw packet logging
     window.logger?.debug(CATEGORIES.NETWORK, `Event_${eventCode}`, {
         id,
@@ -492,6 +530,15 @@ export function onEvent(Parameters) {
 }
 
 export function onRequest(Parameters) {
+    const operationCode = Parameters[253];
+    if (FISHING_OPERATION_CODES.has(operationCode)) {
+        window.logger?.info(CATEGORIES.FISHING, 'fishing_request_packet', {
+            operationCode,
+            operationName: getOperationName(operationCode),
+            parameters: Parameters
+        });
+    }
+
     // 22 = OperationCodes.Move. 21 = legacy pre-Protocol18 Move (upstream 21 is now GetShopTilesForCategory).
     if (Parameters[253] == 21 || Parameters[253] == OperationCodes.Move) {
         if (Array.isArray(Parameters[1]) && Parameters[1].length === 2) {
@@ -524,6 +571,15 @@ export function onRequest(Parameters) {
 }
 
 export function onResponse(Parameters, clearHandlersCallback) {
+    const operationCode = Parameters[253];
+    if (FISHING_OPERATION_CODES.has(operationCode)) {
+        window.logger?.info(CATEGORIES.FISHING, 'fishing_response_packet', {
+            operationCode,
+            operationName: getOperationName(operationCode),
+            parameters: Parameters
+        });
+    }
+
     if (Parameters[253] == OperationCodes.ChangeCluster) {
         handleChangeClusterResponse(Parameters, clearHandlersCallback);
         return;
