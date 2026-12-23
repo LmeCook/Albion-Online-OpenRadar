@@ -84,3 +84,4 @@ jobs:
           gh release delete "$TAG" --yes || true
           git push origin ":refs/tags/$TAG" || true
           gh release create "$TAG" dist/OpenRadar-windows-amd64.exe --prerelease --title "OpenRadar fishing packet logger test" --notes "Experimental Windows build from branch feature/fishing-prediction. Fishing telemetry only; species prediction is not implemented yet."
+# Trigger initial Windows test build.
