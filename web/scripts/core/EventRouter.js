@@ -53,6 +53,33 @@ const FISHING_OPERATION_CODES = new Set([
     OperationCodes.FishingCancel,
 ]);
 
+// Inventory and reward events are logged only shortly after fishing activity.
+// This keeps unrelated inventory traffic out of the fishing dataset.
+const FISHING_RESULT_EVENT_CODES = new Set([
+    EventCodes.InventoryPutItem,
+    EventCodes.InventoryDeleteItem,
+    EventCodes.InventoryState,
+    EventCodes.NewSimpleItem,
+    EventCodes.NewEquipmentItem,
+    EventCodes.NewJournalItem,
+    EventCodes.NewLoot,
+    EventCodes.AttachItemContainer,
+    EventCodes.DetachItemContainer,
+    EventCodes.InvalidateItemContainer,
+    EventCodes.UpdateMoney,
+    EventCodes.UpdateCurrency,
+    EventCodes.RewardGranted,
+    EventCodes.TakeSilver,
+    EventCodes.RemoveSilver,
+]);
+
+const FISHING_RESULT_WINDOW_MS = 2 * 60 * 1000;
+let fishingActivityUntil = 0;
+
+function markFishingActivity() {
+    fishingActivityUntil = Date.now() + FISHING_RESULT_WINDOW_MS;
+}
+
 function getOperationName(operationCode) {
     return Object.keys(OperationCodes).find(name => OperationCodes[name] === operationCode)
         || `Operation_${operationCode}`;
@@ -336,10 +363,21 @@ export function onEvent(Parameters) {
     const eventCode = Parameters[252];
 
     if (FISHING_EVENT_CODES.has(eventCode)) {
+        markFishingActivity();
         window.logger?.info(CATEGORIES.FISHING, 'fishing_event_packet', {
             id,
             eventCode,
             eventName: getEventName(eventCode),
+            parameters: Parameters
+        });
+    }
+
+    if (FISHING_RESULT_EVENT_CODES.has(eventCode) && Date.now() <= fishingActivityUntil) {
+        window.logger?.info(CATEGORIES.FISHING, 'fishing_result_packet', {
+            id,
+            eventCode,
+            eventName: getEventName(eventCode),
+            millisecondsAfterFishingActivity: FISHING_RESULT_WINDOW_MS - (fishingActivityUntil - Date.now()),
             parameters: Parameters
         });
     }
@@ -532,6 +570,7 @@ export function onEvent(Parameters) {
 export function onRequest(Parameters) {
     const operationCode = Parameters[253];
     if (FISHING_OPERATION_CODES.has(operationCode)) {
+        markFishingActivity();
         window.logger?.info(CATEGORIES.FISHING, 'fishing_request_packet', {
             operationCode,
             operationName: getOperationName(operationCode),
@@ -573,6 +612,7 @@ export function onRequest(Parameters) {
 export function onResponse(Parameters, clearHandlersCallback) {
     const operationCode = Parameters[253];
     if (FISHING_OPERATION_CODES.has(operationCode)) {
+        markFishingActivity();
         window.logger?.info(CATEGORIES.FISHING, 'fishing_response_packet', {
             operationCode,
             operationName: getOperationName(operationCode),
@@ -602,6 +642,7 @@ export function reset() {
     lastMapChangeTime = 0;
     pendingMistChoice = null;
     lastActiveMistOverride = null;
+    fishingActivityUntil = 0;
 
     // Clear references to prevent memory leaks
     handlers = null;
