@@ -76,14 +76,12 @@ const FISHING_RESULT_EVENT_CODES = new Set([
 const FISHING_RESULT_WINDOW_MS = 2 * 60 * 1000;
 let fishingActivityUntil = 0;
 let fishingAttemptId = 0;
+let fishingTargetId = null;
+let fishingLocalPlayerId = null;
 const fishingObservedEventCodes = new Set();
 
 function markFishingActivity() {
-    const now = Date.now();
-    if (now > fishingActivityUntil) {
-        fishingObservedEventCodes.clear();
-    }
-    fishingActivityUntil = now + FISHING_RESULT_WINDOW_MS;
+    fishingActivityUntil = Date.now() + FISHING_RESULT_WINDOW_MS;
 }
 
 function getOperationName(operationCode) {
@@ -368,24 +366,45 @@ export function onEvent(Parameters) {
     const id = parseInt(Parameters[0]);
     const eventCode = Parameters[252];
 
-    if (FISHING_EVENT_CODES.has(eventCode)) {
+    // The server's FishingStart event identifies the local player in Parameters[0]
+    // and echoes the float/object target from our outgoing request in Parameters[1].
+    // Match that target before accepting player-scoped fishing events; otherwise
+    // nearby players' fishing events can be incorrectly assigned to our attempt.
+    if (eventCode === EventCodes.FishingStart
+        && fishingTargetId !== null
+        && Parameters[1] === fishingTargetId) {
+        fishingLocalPlayerId = id;
+    }
+
+    const isLocalFishingPlayerEvent = fishingLocalPlayerId !== null && id === fishingLocalPlayerId;
+    const isLocalFishingFloatEvent = eventCode === EventCodes.NewFloatObject
+        && fishingLocalPlayerId !== null
+        && Parameters[3] === fishingLocalPlayerId;
+    const isFishingZoneEvent = eventCode === EventCodes.NewFishingZoneObject;
+    const isRelevantFishingEvent = isLocalFishingPlayerEvent || isLocalFishingFloatEvent || isFishingZoneEvent;
+
+    if (FISHING_EVENT_CODES.has(eventCode) && isRelevantFishingEvent) {
         markFishingActivity();
         window.logger?.info(CATEGORIES.FISHING, 'fishing_event_packet', {
             id,
             eventCode,
             eventName: getEventName(eventCode),
             fishingAttemptId,
+            fishingLocalPlayerId,
+            fishingTargetId,
             parameters: Parameters
         });
     }
 
-    if (Date.now() <= fishingActivityUntil && !fishingObservedEventCodes.has(eventCode)) {
+    if (isRelevantFishingEvent && Date.now() <= fishingActivityUntil && !fishingObservedEventCodes.has(eventCode)) {
         fishingObservedEventCodes.add(eventCode);
         window.logger?.info(CATEGORIES.FISHING, 'fishing_event_code_sample', {
             id,
             eventCode,
             eventName: getEventName(eventCode),
             fishingAttemptId,
+            fishingLocalPlayerId,
+            fishingTargetId,
             parameters: Parameters
         });
     }
@@ -591,12 +610,17 @@ export function onRequest(Parameters) {
     if (FISHING_OPERATION_CODES.has(operationCode)) {
         if (operationCode === OperationCodes.FishingStart) {
             fishingAttemptId += 1;
+            fishingTargetId = Parameters[2] ?? null;
+            fishingLocalPlayerId = null;
+            fishingObservedEventCodes.clear();
         }
         markFishingActivity();
         window.logger?.info(CATEGORIES.FISHING, 'fishing_request_packet', {
             operationCode,
             operationName: getOperationName(operationCode),
             fishingAttemptId,
+            fishingTargetId,
+            fishingLocalPlayerId,
             parameters: Parameters
         });
     }
@@ -668,6 +692,8 @@ export function reset() {
     lastActiveMistOverride = null;
     fishingActivityUntil = 0;
     fishingAttemptId = 0;
+    fishingTargetId = null;
+    fishingLocalPlayerId = null;
     fishingObservedEventCodes.clear();
 
     // Clear references to prevent memory leaks
