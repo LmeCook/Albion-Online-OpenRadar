@@ -75,9 +75,15 @@ const FISHING_RESULT_EVENT_CODES = new Set([
 
 const FISHING_RESULT_WINDOW_MS = 2 * 60 * 1000;
 let fishingActivityUntil = 0;
+let fishingAttemptId = 0;
+const fishingObservedEventCodes = new Set();
 
 function markFishingActivity() {
-    fishingActivityUntil = Date.now() + FISHING_RESULT_WINDOW_MS;
+    const now = Date.now();
+    if (now > fishingActivityUntil) {
+        fishingObservedEventCodes.clear();
+    }
+    fishingActivityUntil = now + FISHING_RESULT_WINDOW_MS;
 }
 
 function getOperationName(operationCode) {
@@ -368,6 +374,18 @@ export function onEvent(Parameters) {
             id,
             eventCode,
             eventName: getEventName(eventCode),
+            fishingAttemptId,
+            parameters: Parameters
+        });
+    }
+
+    if (Date.now() <= fishingActivityUntil && !fishingObservedEventCodes.has(eventCode)) {
+        fishingObservedEventCodes.add(eventCode);
+        window.logger?.info(CATEGORIES.FISHING, 'fishing_event_code_sample', {
+            id,
+            eventCode,
+            eventName: getEventName(eventCode),
+            fishingAttemptId,
             parameters: Parameters
         });
     }
@@ -377,6 +395,7 @@ export function onEvent(Parameters) {
             id,
             eventCode,
             eventName: getEventName(eventCode),
+            fishingAttemptId,
             millisecondsAfterFishingActivity: FISHING_RESULT_WINDOW_MS - (fishingActivityUntil - Date.now()),
             parameters: Parameters
         });
@@ -570,10 +589,14 @@ export function onEvent(Parameters) {
 export function onRequest(Parameters) {
     const operationCode = Parameters[253];
     if (FISHING_OPERATION_CODES.has(operationCode)) {
+        if (operationCode === OperationCodes.FishingStart) {
+            fishingAttemptId += 1;
+        }
         markFishingActivity();
         window.logger?.info(CATEGORIES.FISHING, 'fishing_request_packet', {
             operationCode,
             operationName: getOperationName(operationCode),
+            fishingAttemptId,
             parameters: Parameters
         });
     }
@@ -616,6 +639,7 @@ export function onResponse(Parameters, clearHandlersCallback) {
         window.logger?.info(CATEGORIES.FISHING, 'fishing_response_packet', {
             operationCode,
             operationName: getOperationName(operationCode),
+            fishingAttemptId,
             parameters: Parameters
         });
     }
@@ -643,6 +667,8 @@ export function reset() {
     pendingMistChoice = null;
     lastActiveMistOverride = null;
     fishingActivityUntil = 0;
+    fishingAttemptId = 0;
+    fishingObservedEventCodes.clear();
 
     // Clear references to prevent memory leaks
     handlers = null;
